@@ -1,14 +1,14 @@
 import time
-from fnb48 import FNB48Meter
+from fnirsiusb import FNIRSIUSBMeter
 
 def main():
-    meter = FNB48Meter()
+    meter = FNIRSIUSBMeter()
 
     if not meter.connect(wait_s=0):
-        print("No FNB48 connected. Plug it in and re-run.")
+        print("No FNIRSI USB tester connected. Plug it in and re-run.")
         return
 
-    print("Logging FNB48S (polling)… Ctrl+C to stop.")
+    print("Logging FNIRSI USB tester (polling)… Ctrl+C to stop.")
     last_print = 0.0
 
     try:
@@ -39,3 +39,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

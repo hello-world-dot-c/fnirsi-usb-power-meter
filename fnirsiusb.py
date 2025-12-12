@@ -1,5 +1,5 @@
 """
-fnb48.py - Minimal FNIRSI FNB48/FNB48S HID polling module for Windows.
+fnirsiusb.py - Minimal FNIRSI_FNB (FNIRSIUSB/FNB48S/FNB58) and FNIRSI_FNAC28 HID polling module for Windows.
 
 Requires:
     pip install hidapi
@@ -12,8 +12,12 @@ Assumes:
 - Each AA04 report contains 4 samples, 15 bytes each.
 - Voltage/current are u32 LE fixed-point with 1e-5 units.
 
+Supported devices:
+- FNIRSI_FNB (FNIRSIUSB/FNB48S/FNB58): VID 0x2E3C
+- FNIRSI_FNAC28: VID 0x0483, PID 0x003B
+
 Public API:
-    meter = FNB48Meter()
+    meter = FNIRSIUSBMeter()
     meter.connect() -> bool
     meter.disconnect() -> None
     meter.poll_sample(timeout_s=0.2) -> dict | None
@@ -29,7 +33,7 @@ import hid
 
 
 @dataclass
-class FNB48Sample:
+class FNIRSIUSBSample:
     voltage_v: float
     current_a: float
     power_w: float
@@ -40,8 +44,11 @@ class FNB48Sample:
     raw_current: int
 
 
-class FNB48Meter:
-    VID = 0x2E3C
+class FNIRSIUSBMeter:
+    # Device VID/PID combinations
+    VID_FNIRSI_FNB = 0x2E3C  # FNIRSI_FNB (FNIRSIUSB/FNB48S/FNB58)
+    VID_FNIRSI_FNAC28 = 0x0483  # FNIRSI_FNAC28 (ST VID)
+    PID_FNIRSI_FNAC28 = 0x003B  # FNIRSI_FNAC28
 
     READ_LEN = 64
     REPORT_ID = 0x00
@@ -65,7 +72,7 @@ class FNB48Meter:
 
     def connect(self, wait_s: float = 0.0) -> bool:
         """
-        Connect to the first FNIRSI/FNB/USB Tester HID device found by VID.
+        Connect to the first supported FNIRSI device found (FNIRSI_FNB or FNIRSI_FNAC28).
         If wait_s > 0, keep retrying until timeout.
 
         Returns True if connected, False otherwise.
@@ -164,26 +171,37 @@ class FNB48Meter:
 
     def _find_device(self) -> Optional[Dict[str, Any]]:
         """
-        Enumerate by VID only (Windows HID can be messy about PID).
+        Enumerate supported devices by VID/PID.
+        Checks for FNIRSI_FNB (FNIRSIUSB/FNB48S/FNB58, VID 0x2E3C) and FNIRSI_FNAC28 (VID 0x0483, PID 0x003B).
         Prefer strings suggesting this is the tester PC port.
         """
-        devs = hid.enumerate(self.VID, 0)
-        if not devs:
-            return None
+        # Try FNIRSI_FNB (VID only, PID can vary)
+        devs = hid.enumerate(self.VID_FNIRSI_FNB, 0)
+        if devs:
+            for d in devs:
+                m = (d.get("manufacturer_string") or "").lower()
+                p = (d.get("product_string") or "").lower()
+                if "fnirsi" in m or "fnb" in p or "usb tester" in p:
+                    return d
+            return devs[0]
 
-        for d in devs:
-            m = (d.get("manufacturer_string") or "").lower()
-            p = (d.get("product_string") or "").lower()
-            if "fnirsi" in m or "fnb" in p or "usb tester" in p:
-                return d
+        # Try FNIRSI_FNAC28 (specific VID/PID)
+        devs = hid.enumerate(self.VID_FNIRSI_FNAC28, self.PID_FNIRSI_FNAC28)
+        if devs:
+            for d in devs:
+                m = (d.get("manufacturer_string") or "").lower()
+                p = (d.get("product_string") or "").lower()
+                if "fnirsi" in m or "fnac" in p or "usb tester" in p:
+                    return d
+            return devs[0]
 
-        return devs[0]
+        return None
 
-    def _decode_aa04(self, pkt: bytes) -> List[FNB48Sample]:
+    def _decode_aa04(self, pkt: bytes) -> List[FNIRSIUSBSample]:
         """
         Decode AA04 packet into 4 samples.
         """
-        out: List[FNB48Sample] = []
+        out: List[FNIRSIUSBSample] = []
         for i in range(self.NUM_SAMPLES):
             off = 2 + i * self.SAMPLE_SIZE
             if off + self.SAMPLE_SIZE > len(pkt):
@@ -202,7 +220,7 @@ class FNB48Meter:
             dn = dn_raw * 1e-3
             temp_c = t_raw * 0.1
 
-            out.append(FNB48Sample(
+            out.append(FNIRSIUSBSample(
                 voltage_v=v,
                 current_a=a,
                 power_w=pwr,
@@ -213,3 +231,4 @@ class FNB48Meter:
                 raw_current=i_raw,
             ))
         return out
+
