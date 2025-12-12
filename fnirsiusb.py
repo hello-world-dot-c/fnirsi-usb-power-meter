@@ -1,5 +1,5 @@
 """
-fnirsiusb.py - Minimal FNIRSI FNB48/FNB48S/FNB58, FNIRSI_FNAC28, and FNIRSI_C1 HID polling module for Windows.
+fnirsiusb.py - Minimal FNIRSI FNB48/FNB48S/FNB58, FNIRSI_FNAC28, and FNIRSI_C1 HID polling module.
 
 Requires:
     pip install hidapi
@@ -21,7 +21,8 @@ Supported devices:
 
 Public API:
     meter = FNIRSIUSBMeter()
-    meter.connect() -> bool
+    meter.list_all_devices() -> List[Dict[str, Any]]  # List all available devices
+    meter.connect(device_path=None, wait_s=0.0) -> bool  # Connect to first or specific device
     meter.disconnect() -> None
     meter.poll_sample(timeout_s=0.2) -> dict | None
     meter.get_device_info() -> dict
@@ -180,13 +181,38 @@ class FNIRSIUSBMeter:
         
         return info
 
-    def connect(self, wait_s: float = 0.0) -> bool:
+    def connect(self, device_path: Optional[bytes] = None, wait_s: float = 0.0) -> bool:
         """
-        Connect to the first supported FNIRSI device found (FNB48/FNB48S/FNB58, FNIRSI_FNAC28, or FNIRSI_C1).
-        If wait_s > 0, keep retrying until timeout.
+        Connect to a supported FNIRSI device.
+        
+        Args:
+            device_path: Optional device path (bytes) to connect to a specific device.
+                       If None, connects to the first available device.
+            wait_s: If > 0 and device_path is None, keep retrying until timeout.
 
         Returns True if connected, False otherwise.
         """
+        if device_path is not None:
+            # Connect to specific device by path
+            try:
+                dev = hid.device()
+                dev.open_path(device_path)
+                dev.set_nonblocking(True)
+                
+                # Find device info for this path
+                info = self._find_device_by_path(device_path)
+                if info is None:
+                    dev.close()
+                    return False
+                
+                self._dev = dev
+                self._path = device_path
+                self._device_info = info
+                return True
+            except Exception:
+                return False
+        
+        # Connect to first available device (original behavior)
         deadline = time.time() + max(0.0, wait_s)
 
         info = self._find_device()
@@ -281,52 +307,76 @@ class FNIRSIUSBMeter:
             raise ValueError("payload must be 64 bytes")
         return [self.REPORT_ID] + list(payload64)
 
+    @staticmethod
+    def list_all_devices() -> List[Dict[str, Any]]:
+        """
+        Enumerate and return all available supported FNIRSI devices.
+        
+        Returns:
+            List of device info dictionaries, each containing:
+            - path: Device path (bytes) for connecting
+            - vendor_id, product_id, manufacturer_string, product_string, etc.
+            - device_type: Detected device type string
+        """
+        all_devices = []
+        
+        # Helper to add devices with device type detection
+        def add_devices(devs, vid, pid):
+            for d in devs:
+                m = (d.get("manufacturer_string") or "").lower()
+                p = (d.get("product_string") or "").lower()
+                if "fnirsi" in m or "fnb" in p or "fnac" in p or "c1" in p or "usb tester" in p:
+                    # Determine device type
+                    device_type = None
+                    if vid == 0x0483 and pid == 0x003A:
+                        device_type = "FNIRSI_FNB48"
+                    elif vid == 0x2E3C and pid == 0x0049:
+                        device_type = "FNIRSI_FNB48S"
+                    elif vid == 0x2E3C and pid == 0x5558:
+                        device_type = "FNIRSI_FNB58"
+                    elif vid == 0x0483 and pid == 0x003B:
+                        if "c1" in p:
+                            device_type = "FNIRSI_C1"
+                        else:
+                            device_type = "FNIRSI_FNAC28"
+                    
+                    d_copy = d.copy()
+                    d_copy["device_type"] = device_type
+                    all_devices.append(d_copy)
+        
+        # Enumerate all supported device types
+        devs = hid.enumerate(FNIRSIUSBMeter.VID_FNIRSI_FNB48, FNIRSIUSBMeter.PID_FNIRSI_FNB48)
+        if devs:
+            add_devices(devs, FNIRSIUSBMeter.VID_FNIRSI_FNB48, FNIRSIUSBMeter.PID_FNIRSI_FNB48)
+        
+        devs = hid.enumerate(FNIRSIUSBMeter.VID_FNIRSI_FNB48S, FNIRSIUSBMeter.PID_FNIRSI_FNB48S)
+        if devs:
+            add_devices(devs, FNIRSIUSBMeter.VID_FNIRSI_FNB48S, FNIRSIUSBMeter.PID_FNIRSI_FNB48S)
+        
+        devs = hid.enumerate(FNIRSIUSBMeter.VID_FNIRSI_FNB58, FNIRSIUSBMeter.PID_FNIRSI_FNB58)
+        if devs:
+            add_devices(devs, FNIRSIUSBMeter.VID_FNIRSI_FNB58, FNIRSIUSBMeter.PID_FNIRSI_FNB58)
+        
+        devs = hid.enumerate(FNIRSIUSBMeter.VID_FNIRSI_FNAC28, FNIRSIUSBMeter.PID_FNIRSI_FNAC28)
+        if devs:
+            add_devices(devs, FNIRSIUSBMeter.VID_FNIRSI_FNAC28, FNIRSIUSBMeter.PID_FNIRSI_FNAC28)
+        
+        return all_devices
+
     def _find_device(self) -> Optional[Dict[str, Any]]:
         """
-        Enumerate supported devices by VID/PID.
-        Checks for all supported FNIRSI devices with their specific VID/PID combinations.
-        Prefer strings suggesting this is the tester PC port.
+        Find the first available supported device (for backward compatibility).
+        Uses list_all_devices() internally.
         """
-        # Try FNIRSI_FNB48 (VID 0x0483, PID 0x003A)
-        devs = hid.enumerate(self.VID_FNIRSI_FNB48, self.PID_FNIRSI_FNB48)
-        if devs:
-            for d in devs:
-                m = (d.get("manufacturer_string") or "").lower()
-                p = (d.get("product_string") or "").lower()
-                if "fnirsi" in m or "fnb" in p or "usb tester" in p:
-                    return d
-            return devs[0]
+        all_devices = self.list_all_devices()
+        return all_devices[0] if all_devices else None
 
-        # Try FNIRSI_FNB48S (VID 0x2E3C, PID 0x0049)
-        devs = hid.enumerate(self.VID_FNIRSI_FNB48S, self.PID_FNIRSI_FNB48S)
-        if devs:
-            for d in devs:
-                m = (d.get("manufacturer_string") or "").lower()
-                p = (d.get("product_string") or "").lower()
-                if "fnirsi" in m or "fnb" in p or "usb tester" in p:
-                    return d
-            return devs[0]
-
-        # Try FNIRSI_FNB58 (VID 0x2E3C, PID 0x5558)
-        devs = hid.enumerate(self.VID_FNIRSI_FNB58, self.PID_FNIRSI_FNB58)
-        if devs:
-            for d in devs:
-                m = (d.get("manufacturer_string") or "").lower()
-                p = (d.get("product_string") or "").lower()
-                if "fnirsi" in m or "fnb" in p or "usb tester" in p:
-                    return d
-            return devs[0]
-
-        # Try FNIRSI_FNAC28/FNIRSI_C1 (VID 0x0483, PID 0x003B, distinguished by product name)
-        devs = hid.enumerate(self.VID_FNIRSI_FNAC28, self.PID_FNIRSI_FNAC28)
-        if devs:
-            for d in devs:
-                m = (d.get("manufacturer_string") or "").lower()
-                p = (d.get("product_string") or "").lower()
-                if "fnirsi" in m or "fnac" in p or "c1" in p or "usb tester" in p:
-                    return d
-            return devs[0]
-
+    def _find_device_by_path(self, device_path: bytes) -> Optional[Dict[str, Any]]:
+        """Find device info by path from all supported devices."""
+        all_devices = self.list_all_devices()
+        for d in all_devices:
+            if d.get("path") == device_path:
+                return d
         return None
 
     def _decode_aa04(self, pkt: bytes) -> List[FNIRSIUSBSample]:
