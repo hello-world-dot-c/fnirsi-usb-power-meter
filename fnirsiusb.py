@@ -1,5 +1,5 @@
 """
-fnirsiusb.py - Minimal FNIRSI_FNB (FNIRSIUSB/FNB48S/FNB58) and FNIRSI_FNAC28 HID polling module for Windows.
+fnirsiusb.py - Minimal FNIRSI FNB48/FNB48S/FNB58, FNIRSI_FNAC28, and FNIRSI_C1 HID polling module for Windows.
 
 Requires:
     pip install hidapi
@@ -13,8 +13,11 @@ Assumes:
 - Voltage/current are u32 LE fixed-point with 1e-5 units.
 
 Supported devices:
-- FNIRSI_FNB (FNIRSIUSB/FNB48S/FNB58): VID 0x2E3C
+- FNIRSI_FNB48: VID 0x0483, PID 0x003A
+- FNIRSI_FNB48S: VID 0x2E3C, PID 0x0049
+- FNIRSI_FNB58: VID 0x2E3C, PID 0x5558
 - FNIRSI_FNAC28: VID 0x0483, PID 0x003B
+- FNIRSI_C1: VID 0x0483, PID 0x003B
 
 Public API:
     meter = FNIRSIUSBMeter()
@@ -24,7 +27,7 @@ Public API:
     meter.get_device_info() -> dict
     
 Device Properties (read-only, available when connected):
-    meter.device_type -> str | None      # "FNIRSI_FNB" or "FNIRSI_FNAC28"
+    meter.device_type -> str | None      # "FNIRSI_FNB48", "FNIRSI_FNB48S", "FNIRSI_FNB58", "FNIRSI_FNAC28", or "FNIRSI_C1"
     meter.vendor_id -> int | None        # USB vendor ID
     meter.product_id -> int | None       # USB product ID
     meter.manufacturer -> str | None     # Manufacturer name
@@ -57,9 +60,17 @@ class FNIRSIUSBSample:
 
 class FNIRSIUSBMeter:
     # Device VID/PID combinations
-    VID_FNIRSI_FNB = 0x2E3C  # FNIRSI_FNB (FNIRSIUSB/FNB48S/FNB58)
-    VID_FNIRSI_FNAC28 = 0x0483  # FNIRSI_FNAC28 (ST VID)
-    PID_FNIRSI_FNAC28 = 0x003B  # FNIRSI_FNAC28
+    VID_FNIRSI_FNB48 = 0x0483  # FNIRSI_FNB48 (ST VID)
+    PID_FNIRSI_FNB48 = 0x003A  # FNIRSI_FNB48
+    
+    VID_FNIRSI_FNB48S = 0x2E3C  # FNIRSI_FNB48S
+    PID_FNIRSI_FNB48S = 0x0049  # FNIRSI_FNB48S
+    
+    VID_FNIRSI_FNB58 = 0x2E3C  # FNIRSI_FNB58
+    PID_FNIRSI_FNB58 = 0x5558  # FNIRSI_FNB58
+    
+    VID_FNIRSI_FNAC28 = 0x0483  # FNIRSI_FNAC28 and FNIRSI_C1 (ST VID)
+    PID_FNIRSI_FNAC28 = 0x003B  # FNIRSI_FNAC28 and FNIRSI_C1
 
     READ_LEN = 64
     REPORT_ID = 0x00
@@ -84,14 +95,24 @@ class FNIRSIUSBMeter:
 
     @property
     def device_type(self) -> Optional[str]:
-        """Return device type string: 'FNIRSI_FNB' or 'FNIRSI_FNAC28'."""
+        """Return device type string: 'FNIRSI_FNB48', 'FNIRSI_FNB48S', 'FNIRSI_FNB58', 'FNIRSI_FNAC28', or 'FNIRSI_C1'."""
         if self._device_info is None:
             return None
         vid = self._device_info.get("vendor_id", 0)
         pid = self._device_info.get("product_id", 0)
-        if vid == self.VID_FNIRSI_FNB:
-            return "FNIRSI_FNB"
+        
+        # Check specific VID/PID combinations
+        if vid == self.VID_FNIRSI_FNB48 and pid == self.PID_FNIRSI_FNB48:
+            return "FNIRSI_FNB48"
+        elif vid == self.VID_FNIRSI_FNB48S and pid == self.PID_FNIRSI_FNB48S:
+            return "FNIRSI_FNB48S"
+        elif vid == self.VID_FNIRSI_FNB58 and pid == self.PID_FNIRSI_FNB58:
+            return "FNIRSI_FNB58"
         elif vid == self.VID_FNIRSI_FNAC28 and pid == self.PID_FNIRSI_FNAC28:
+            # Distinguish FNIRSI_C1 from FNIRSI_FNAC28 by product name
+            product = (self._device_info.get("product_string") or "").lower()
+            if "c1" in product:
+                return "FNIRSI_C1"
             return "FNIRSI_FNAC28"
         return "Unknown"
 
@@ -161,7 +182,7 @@ class FNIRSIUSBMeter:
 
     def connect(self, wait_s: float = 0.0) -> bool:
         """
-        Connect to the first supported FNIRSI device found (FNIRSI_FNB or FNIRSI_FNAC28).
+        Connect to the first supported FNIRSI device found (FNB48/FNB48S/FNB58, FNIRSI_FNAC28, or FNIRSI_C1).
         If wait_s > 0, keep retrying until timeout.
 
         Returns True if connected, False otherwise.
@@ -263,11 +284,11 @@ class FNIRSIUSBMeter:
     def _find_device(self) -> Optional[Dict[str, Any]]:
         """
         Enumerate supported devices by VID/PID.
-        Checks for FNIRSI_FNB (FNIRSIUSB/FNB48S/FNB58, VID 0x2E3C) and FNIRSI_FNAC28 (VID 0x0483, PID 0x003B).
+        Checks for all supported FNIRSI devices with their specific VID/PID combinations.
         Prefer strings suggesting this is the tester PC port.
         """
-        # Try FNIRSI_FNB (VID only, PID can vary)
-        devs = hid.enumerate(self.VID_FNIRSI_FNB, 0)
+        # Try FNIRSI_FNB48 (VID 0x0483, PID 0x003A)
+        devs = hid.enumerate(self.VID_FNIRSI_FNB48, self.PID_FNIRSI_FNB48)
         if devs:
             for d in devs:
                 m = (d.get("manufacturer_string") or "").lower()
@@ -276,13 +297,33 @@ class FNIRSIUSBMeter:
                     return d
             return devs[0]
 
-        # Try FNIRSI_FNAC28 (specific VID/PID)
+        # Try FNIRSI_FNB48S (VID 0x2E3C, PID 0x0049)
+        devs = hid.enumerate(self.VID_FNIRSI_FNB48S, self.PID_FNIRSI_FNB48S)
+        if devs:
+            for d in devs:
+                m = (d.get("manufacturer_string") or "").lower()
+                p = (d.get("product_string") or "").lower()
+                if "fnirsi" in m or "fnb" in p or "usb tester" in p:
+                    return d
+            return devs[0]
+
+        # Try FNIRSI_FNB58 (VID 0x2E3C, PID 0x5558)
+        devs = hid.enumerate(self.VID_FNIRSI_FNB58, self.PID_FNIRSI_FNB58)
+        if devs:
+            for d in devs:
+                m = (d.get("manufacturer_string") or "").lower()
+                p = (d.get("product_string") or "").lower()
+                if "fnirsi" in m or "fnb" in p or "usb tester" in p:
+                    return d
+            return devs[0]
+
+        # Try FNIRSI_FNAC28/FNIRSI_C1 (VID 0x0483, PID 0x003B, distinguished by product name)
         devs = hid.enumerate(self.VID_FNIRSI_FNAC28, self.PID_FNIRSI_FNAC28)
         if devs:
             for d in devs:
                 m = (d.get("manufacturer_string") or "").lower()
                 p = (d.get("product_string") or "").lower()
-                if "fnirsi" in m or "fnac" in p or "usb tester" in p:
+                if "fnirsi" in m or "fnac" in p or "c1" in p or "usb tester" in p:
                     return d
             return devs[0]
 
