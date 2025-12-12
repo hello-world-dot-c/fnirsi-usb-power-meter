@@ -21,6 +21,17 @@ Public API:
     meter.connect() -> bool
     meter.disconnect() -> None
     meter.poll_sample(timeout_s=0.2) -> dict | None
+    meter.get_device_info() -> dict
+    
+Device Properties (read-only, available when connected):
+    meter.device_type -> str | None      # "FNIRSI_FNB" or "FNIRSI_FNAC28"
+    meter.vendor_id -> int | None        # USB vendor ID
+    meter.product_id -> int | None       # USB product ID
+    meter.manufacturer -> str | None     # Manufacturer name
+    meter.product_name -> str | None     # Product name
+    meter.serial_number -> str | None    # Serial number
+    meter.release_number -> int | None   # Device release number
+    meter.device_path -> bytes | None    # Device path
 """
 
 from __future__ import annotations
@@ -59,6 +70,7 @@ class FNIRSIUSBMeter:
     def __init__(self):
         self._dev: Optional[hid.device] = None
         self._path: Optional[bytes] = None
+        self._device_info: Optional[Dict[str, Any]] = None
 
         # Proven poll packets from your trace
         payload_aa82 = bytes([0xAA, 0x82] + [0x00] * 61 + [0x96])
@@ -69,6 +81,83 @@ class FNIRSIUSBMeter:
     @property
     def is_connected(self) -> bool:
         return self._dev is not None
+
+    @property
+    def device_type(self) -> Optional[str]:
+        """Return device type string: 'FNIRSI_FNB' or 'FNIRSI_FNAC28'."""
+        if self._device_info is None:
+            return None
+        vid = self._device_info.get("vendor_id", 0)
+        pid = self._device_info.get("product_id", 0)
+        if vid == self.VID_FNIRSI_FNB:
+            return "FNIRSI_FNB"
+        elif vid == self.VID_FNIRSI_FNAC28 and pid == self.PID_FNIRSI_FNAC28:
+            return "FNIRSI_FNAC28"
+        return "Unknown"
+
+    @property
+    def vendor_id(self) -> Optional[int]:
+        """Return device vendor ID (VID)."""
+        return self._device_info.get("vendor_id") if self._device_info else None
+
+    @property
+    def product_id(self) -> Optional[int]:
+        """Return device product ID (PID)."""
+        return self._device_info.get("product_id") if self._device_info else None
+
+    @property
+    def manufacturer(self) -> Optional[str]:
+        """Return device manufacturer string."""
+        return self._device_info.get("manufacturer_string") if self._device_info else None
+
+    @property
+    def product_name(self) -> Optional[str]:
+        """Return device product name string."""
+        return self._device_info.get("product_string") if self._device_info else None
+
+    @property
+    def serial_number(self) -> Optional[str]:
+        """Return device serial number string."""
+        return self._device_info.get("serial_number") if self._device_info else None
+
+    @property
+    def release_number(self) -> Optional[int]:
+        """Return device release number (bcdDevice)."""
+        return self._device_info.get("release_number") if self._device_info else None
+
+    @property
+    def device_path(self) -> Optional[bytes]:
+        """Return device path (internal HID identifier)."""
+        return self._path
+
+    def get_device_info(self) -> Dict[str, Any]:
+        """
+        Return a dictionary with all available device information.
+        
+        Returns:
+            Dictionary with device properties, or empty dict if not connected.
+        """
+        if not self.is_connected or self._device_info is None:
+            return {}
+        
+        info = {
+            "device_type": self.device_type,
+            "vendor_id": self.vendor_id,
+            "product_id": self.product_id,
+            "manufacturer": self.manufacturer,
+            "product_name": self.product_name,
+            "serial_number": self.serial_number,
+            "release_number": self.release_number,
+        }
+        
+        # Add path if available (as string representation)
+        if self._path:
+            try:
+                info["device_path"] = self._path.decode("utf-8", errors="replace")
+            except (AttributeError, UnicodeDecodeError):
+                info["device_path"] = str(self._path)
+        
+        return info
 
     def connect(self, wait_s: float = 0.0) -> bool:
         """
@@ -96,6 +185,7 @@ class FNIRSIUSBMeter:
 
         self._dev = dev
         self._path = info["path"]
+        self._device_info = info
         return True
 
     def disconnect(self) -> None:
@@ -107,6 +197,7 @@ class FNIRSIUSBMeter:
                 pass
         self._dev = None
         self._path = None
+        self._device_info = None
 
     def poll_sample(self, timeout_s: float = 0.2) -> Optional[Dict[str, Any]]:
         """
