@@ -5,8 +5,8 @@ VENV_DIR=".venv"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 REQUIRED_PIP_PKGS=("hidapi")
 REQUIRED_IMPORT_NAMES=("hid")
-TEST_SCRIPT="test_print_fnb48.py"
-MODULE_FILE="fnb48.py"
+TEST_SCRIPT="test_print_fnirsiusb.py"
+MODULE_FILE="fnirsiusb.py"
 # --------------
 
 # Refuse to run unless sourced (using return test)
@@ -34,7 +34,7 @@ fi
 
 if [[ ! -f "$MODULE_FILE" ]]; then
   echo "ERROR: '$MODULE_FILE' not found in this directory."
-  echo "Make sure fnb48.py is here."
+  echo "Make sure fnirsiusb.py is here."
   return 1
 fi
 
@@ -144,12 +144,12 @@ cat <<'EOF'
 
 With venv active (this script already activated it), run:
 
-  python test_print_fnb48.py
+  python test_print_fnirsiusb.py
 
 If you close the terminal, reactivate later with:
 
   source .venv/bin/activate
-  python test_print_fnb48.py
+  python test_print_fnirsiusb.py
 
 EOF
 

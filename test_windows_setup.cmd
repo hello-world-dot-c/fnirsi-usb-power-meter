@@ -6,8 +6,8 @@ REM ---- config ----
 set "VENV_DIR=.venv"
 set "PYTHON_BIN=python"
 set "REQUIRED_PIP_PKGS=hidapi"
-set "TEST_SCRIPT=test_print_fnb48.py"
-set "MODULE_FILE=fnb48.py"
+set "TEST_SCRIPT=test_print_fnirsiusb.py"
+set "MODULE_FILE=fnirsiusb.py"
 REM --------------
 
 echo == FNIRSI FNB48 Windows test setup ==
@@ -23,7 +23,7 @@ if errorlevel 1 (
 
 if not exist "%MODULE_FILE%" (
     echo ERROR: "%MODULE_FILE%" not found in this directory.
-    echo Make sure fnb48.py is here.
+    echo Make sure fnirsiusb.py is here.
     exit /b 1
 )
 
