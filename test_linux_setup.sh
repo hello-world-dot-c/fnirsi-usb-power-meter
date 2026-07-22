@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-set -euo pipefail
 
 # ---- config ----
 VENV_DIR=".venv"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 REQUIRED_PIP_PKGS=("hidapi")
+REQUIRED_IMPORT_NAMES=("hid")
 TEST_SCRIPT="test_print_fnb48.py"
 MODULE_FILE="fnb48.py"
 # --------------
@@ -20,7 +20,7 @@ fi
 unset _sourced
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$here"
+cd "$here" || return 1
 
 echo "== FNIRSI FNB48 Linux/WSL2 test setup =="
 echo "Directory: $here"
@@ -29,13 +29,13 @@ echo
 # 1) sanity checks
 if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
   echo "ERROR: '$PYTHON_BIN' not found. Install Python 3 first."
-  exit 1
+  return 1
 fi
 
 if [[ ! -f "$MODULE_FILE" ]]; then
   echo "ERROR: '$MODULE_FILE' not found in this directory."
   echo "Make sure fnb48.py is here."
-  exit 1
+  return 1
 fi
 
 if [[ ! -f "$TEST_SCRIPT" ]]; then
@@ -46,27 +46,32 @@ fi
 # 2) create or activate venv
 if [[ ! -d "$VENV_DIR" ]]; then
   echo "Creating virtual environment in '$VENV_DIR'..."
-  "$PYTHON_BIN" -m venv "$VENV_DIR"
+  "$PYTHON_BIN" -m venv "$VENV_DIR" || { echo "ERROR: Failed to create venv."; return 1; }
 else
   echo "Virtual environment '$VENV_DIR' already exists."
 fi
 
 # shellcheck disable=SC1091
-source "$VENV_DIR/bin/activate"
+source "$VENV_DIR/bin/activate" || { echo "ERROR: Failed to activate venv."; return 1; }
 echo "Activated venv: $(python -c 'import sys; print(sys.executable)')"
 echo
 
 # 3) upgrade pip tooling
 echo "Upgrading pip/setuptools/wheel..."
-python -m pip install --upgrade pip setuptools wheel >/dev/null
+if ! python -m pip install --upgrade pip setuptools wheel >/dev/null; then
+  echo "ERROR: Failed to upgrade pip/setuptools/wheel."
+  return 1
+fi
 echo "pip version: $(pip --version)"
 echo
 
 # 4) install/check required pip packages
 echo "Checking Python dependencies..."
 missing=()
-for pkg in "${REQUIRED_PIP_PKGS[@]}"; do
-  if python -c "import ${pkg}" >/dev/null 2>&1; then
+for i in "${!REQUIRED_PIP_PKGS[@]}"; do
+  pkg="${REQUIRED_PIP_PKGS[$i]}"
+  import_name="${REQUIRED_IMPORT_NAMES[$i]}"
+  if python -c "import ${import_name}" >/dev/null 2>&1; then
     echo "  OK: ${pkg} already installed"
   else
     missing+=("$pkg")
@@ -76,7 +81,10 @@ done
 if (( ${#missing[@]} > 0 )); then
   echo
   echo "Installing missing packages: ${missing[*]}"
-  pip install "${missing[@]}"
+  if ! pip install "${missing[@]}"; then
+    echo "ERROR: Failed to install: ${missing[*]}"
+    return 1
+  fi
 else
   echo "All required pip packages present."
 fi

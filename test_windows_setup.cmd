@@ -58,23 +58,18 @@ echo.
 REM 4) upgrade pip tooling
 echo Upgrading pip/setuptools/wheel...
 python -m pip install --upgrade pip setuptools wheel >nul
+if errorlevel 1 (
+    echo ERROR: Failed to upgrade pip/setuptools/wheel.
+    exit /b 1
+)
 python -m pip --version
 echo.
 
 REM 5) install/check required pip packages
 echo Checking Python dependencies...
 for %%P in (%REQUIRED_PIP_PKGS%) do (
-    python -c "import %%P" >nul 2>&1
-    if errorlevel 1 (
-        echo   Installing %%P ...
-        python -m pip install %%P
-        if errorlevel 1 (
-            echo ERROR: Failed to install %%P
-            exit /b 1
-        )
-    ) else (
-        echo   OK: %%P already installed
-    )
+    call :check_pkg %%P
+    if errorlevel 1 exit /b 1
 )
 
 echo.
@@ -98,4 +93,26 @@ echo   call %VENV_DIR%\Scripts\activate.bat
 echo   python %TEST_SCRIPT%
 echo.
 
+exit /b 0
+
+REM ---- subroutines ----
+
+:check_pkg
+REM %1 = pip package name. Import name can differ from the pip package
+REM name (e.g. the "hidapi" package is imported as "hid"), so map it here.
+set "PKG_NAME=%~1"
+set "IMPORT_NAME=%~1"
+if /I "%~1"=="hidapi" set "IMPORT_NAME=hid"
+
+python -c "import %IMPORT_NAME%" >nul 2>&1
+if errorlevel 1 (
+    echo   Installing %PKG_NAME% ...
+    python -m pip install %PKG_NAME%
+    if errorlevel 1 (
+        echo ERROR: Failed to install %PKG_NAME%
+        exit /b 1
+    )
+) else (
+    echo   OK: %PKG_NAME% already installed
+)
 exit /b 0
